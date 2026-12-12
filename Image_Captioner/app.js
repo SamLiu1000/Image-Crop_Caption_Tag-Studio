@@ -1,5 +1,8 @@
 const CONFIG_KEY = 'image-captioner-config';
 const PRESETS_KEY = 'image-captioner-config-presets';
+// API 配置的本地备份文件（写在统一数据文件夹里）：localStorage 被清后由它恢复
+const CONFIG_FILE_NAME = 'captioner-api-config.json';
+const CONFIG_FILE_DEBOUNCE_MS = 700;
 const PROGRESS_PREFIX = 'image-captioner-progress:';
 const LANGUAGE_KEY = 'image-captioner-language';
 const LANGUAGE_SYNC_MESSAGE = 'web-tools-hub:set-language';
@@ -185,6 +188,8 @@ const I18N = {
     connectionTaskFinished: '任务结束',
     connectionTaskError: '任务异常',
     configSaved: '配置已保存到浏览器本地。',
+    configSavedToFolder: '配置已保存到浏览器，并备份到本地文件夹的 {file}。',
+    configRestoredFromFolder: '已从本地文件 {file} 恢复 API 配置。',
     connectionSuccessLog: '连接成功，模型：{model}',
     connectionFailedLog: '连接失败：{error}',
     corsHint: '如果服务端日志只看到 OPTIONS 或提示缺少 messages，通常是浏览器跨域预检未被正确处理，需要在 API 端开启 CORS。',
@@ -367,6 +372,8 @@ const I18N = {
     connectionTaskFinished: 'Task Finished',
     connectionTaskError: 'Task Error',
     configSaved: 'Settings saved to browser storage.',
+    configSavedToFolder: 'Settings saved to browser and backed up to {file} in your data folder.',
+    configRestoredFromFolder: 'API settings restored from {file}.',
     connectionSuccessLog: 'Connection successful, model: {model}',
     connectionFailedLog: 'Connection failed: {error}',
     corsHint: 'If the server only logs OPTIONS or reports missing messages, the browser CORS preflight is likely not handled correctly. Enable CORS on the API side.',
@@ -739,6 +746,8 @@ async function applyCacheFolder(handle, force = false) {
   } catch {
     // 忽略：扫描自身会处理权限不足的情况
   }
+  // 顺序很关键：先核对/恢复 API 配置，再扫描缓存
+  await syncConfigWithFolder(handle).catch(() => {});
   const ok = await scanCacheFolderContent();
   // 扫描失败（如权限未授予）时不留标记，让 Hub 的重播或下一次点击还能重试
   if (!ok) scannedCacheFolderEntry = null;
@@ -1045,6 +1054,11 @@ const HUB_IMPORT_MESSAGE = 'captioner:import-data';
 // Hub 顶部公共栏：统一数据文件夹（缓存目录）
 const HUB_SET_DATA_FOLDER = 'studio:set-data-folder';
 const HUB_FRAME_READY = 'studio:frame-ready';
+// 与 Hub 的设置同步握手：本页改配置 → 通知落盘；Hub 从磁盘恢复完 → 通知本页重读
+const HUB_SETTINGS_CHANGED = 'studio:settings-changed';
+const HUB_SETTINGS_RESTORED = 'studio:settings-restored';
+// Hub 落盘的设置文件名（仅用于提示文案）
+const HUB_SETTINGS_FILE = 'studio-settings.json';
 const PENDING_IMPORT_KEY = 'captioner-pending-import';
 
 function buildExportData() {
@@ -1231,6 +1245,15 @@ function setupHubBridge() {
     } else if (type === HUB_SET_DATA_FOLDER) {
       // Hub 顶部公共栏选定了统一数据文件夹
       if (event.data.handle) applyCacheFolder(event.data.handle).catch(() => {});
+    } else if (type === HUB_SETTINGS_RESTORED) {
+      // Hub 刚从本地文件夹恢复了设置（可能晚于本页加载完成）：表单还是空的就重读一次
+      if (isCaptionerConfigBlank(getConfig())) {
+        const before = JSON.stringify(getConfig());
+        loadConfig();
+        loadPresets();
+        updatePresetSelectOptions();
+        if (JSON.stringify(getConfig()) !== before) log('configRestoredFromFolder', { file: HUB_SETTINGS_FILE });
+      }
     }
   });
 
@@ -2058,9 +2081,100 @@ function applyConfig(config) {
 
 function persistCurrentConfig(config = getConfig(), shouldLog = true) {
   localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+  // 双保险：除了浏览器 localStorage，同时把 API 配置写进数据文件夹的
+  // captioner-api-config.json，清浏览器数据后仍能恢复
+  scheduleConfigFileWrite();
+  notifyHubSettingsChanged();
   if (shouldLog) {
-    log('configSaved');
+    log(state.cacheFolderHandle ? 'configSavedToFolder' : 'configSaved', { file: CONFIG_FILE_NAME });
   }
+}
+
+/* ---------- API 配置的本地文件备份（数据文件夹） ---------- */
+
+// serverUrl / 提示词都有默认值，只有 key 与 model 能反映「是否真的配置过」
+function isCaptionerConfigBlank(config) {
+  if (!config || typeof config !== 'object') return true;
+  return !String(config.apiKey || '').trim() && !String(config.model || '').trim();
+}
+
+async function readConfigFile(handle) {
+  if (!handle) return null;
+  try {
+    const fileHandle = await handle.getFileHandle(CONFIG_FILE_NAME, { create: false });
+    const file = await fileHandle.getFile();
+    const parsed = JSON.parse(await file.text());
+    if (!parsed || typeof parsed !== 'object') return null;
+    // 落盘结构是 { version, updatedDate, config }，同时兼容只有裸配置的旧/手改文件
+    const config = parsed.config && typeof parsed.config === 'object' ? parsed.config : parsed;
+    return config && typeof config === 'object' ? config : null;
+  } catch {
+    // 文件不存在 / 无权限 / 内容损坏，都按「没有备份」处理
+    return null;
+  }
+}
+
+async function writeConfigFile(handle, config) {
+  if (!handle) return false;
+  try {
+    const fileHandle = await handle.getFileHandle(CONFIG_FILE_NAME, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(
+      JSON.stringify({ version: 1, updatedDate: new Date().toISOString(), config }, null, 2),
+    );
+    await writable.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let configFileTimer = null;
+
+// 配置变更后延迟写盘，避免逐字输入 API Key 时反复写文件
+function scheduleConfigFileWrite() {
+  if (!state.cacheFolderHandle) return;
+  if (configFileTimer) clearTimeout(configFileTimer);
+  configFileTimer = setTimeout(() => {
+    configFileTimer = null;
+    if (!state.cacheFolderHandle) return;
+    writeConfigFile(state.cacheFolderHandle, getConfig());
+  }, CONFIG_FILE_DEBOUNCE_MS);
+}
+
+function flushConfigFileNow() {
+  if (configFileTimer) {
+    clearTimeout(configFileTimer);
+    configFileTimer = null;
+  }
+  if (state.cacheFolderHandle) writeConfigFile(state.cacheFolderHandle, getConfig());
+}
+
+// 告诉 Hub「配置刚变过」，让它立刻镜像进 studio-settings.json（否则最多要等 3 秒轮询）
+function notifyHubSettingsChanged() {
+  if (!window.parent || window.parent === window) return;
+  try {
+    window.parent.postMessage({ type: HUB_SETTINGS_CHANGED }, '*');
+  } catch {
+    // 忽略跨域同步失败
+  }
+}
+
+// 拿到数据文件夹后核对配置：内存里为空而文件里有 → 用文件恢复；
+// 内存里有内容 → 以内存为准刷新文件（文件只是备份，不反向覆盖当前设置）。
+async function syncConfigWithFolder(handle) {
+  if (!handle) return;
+  const saved = await readConfigFile(handle);
+  const current = getConfig();
+  if (saved && !isCaptionerConfigBlank(saved) && isCaptionerConfigBlank(current)) {
+    applyConfig(saved);
+    persistCurrentConfig(getConfig(), false);
+    log('configRestoredFromFolder', { file: CONFIG_FILE_NAME });
+    return;
+  }
+  // 内容一致就不重复写盘（Hub 会在启动阶段多次下发同一个目录）
+  if (saved && JSON.stringify(saved) === JSON.stringify(current)) return;
+  await writeConfigFile(handle, current);
 }
 
 function saveConfig() {
@@ -3918,6 +4032,11 @@ async function init() {
   // 点击「单图缓存」标签无法重建预览条，只能靠刷新时 Hub 重播目录才恢复。
   if (state.cacheFolderHandle) applyCacheFolder(state.cacheFolderHandle).catch(() => {});
   setupHubBridge();
+  // 关页/切走前把最新的 API 配置立刻写进本地文件，避免「刚填好 Key 就关掉」丢数据
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushConfigFileNow();
+  });
+  window.addEventListener('pagehide', flushConfigFileNow);
 }
 
 init();

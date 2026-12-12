@@ -63,6 +63,7 @@ const I18N = {
     storageReauthTitle: '需要重新授权数据文件夹',
     storageReauthDesc: '浏览器重启后需要重新授权才能读写已选择的数据文件夹。点击下方按钮重新授权，设置与标签将从该文件夹恢复。',
     storageReauthFolderBtn: '🔓 重新授权数据文件夹',
+    storageChoiceRestoreHint: '如果你之前用过本工具，请选择同一个文件夹——API 配置与设置会自动从里面的 studio-settings.json 恢复。',
     loadingCropper: '正在加载图片裁切工具…',
     loadingCaptioner: '正在加载图片描述工具…',
     loadingTagtool: '正在加载标签工具…',
@@ -113,6 +114,7 @@ const I18N = {
     storageReauthTitle: 'Re-authorize the data folder',
     storageReauthDesc: 'After a browser restart, access to the data folder must be re-granted. Click the button below to re-authorize; settings and tags will be restored from that folder.',
     storageReauthFolderBtn: '🔓 Re-authorize data folder',
+    storageChoiceRestoreHint: 'If you used this tool before, pick the same folder — your API settings will be restored from the studio-settings.json inside it.',
     loadingCropper: 'Loading Image Cropper…',
     loadingCaptioner: 'Loading Image Captioner…',
     loadingTagtool: 'Loading Tag Tool…',
@@ -535,6 +537,12 @@ async function importConfig() {
 
       await applyImportedTools(config, selection.importMode, selection.categories);
 
+      // 先把导入结果写进 studio-settings.json 再刷新：
+      // 启动时是「以文件夹文件为准」恢复，文件没更新的话会把刚导入的配置覆盖回去
+      if (hubDataFolderHandle) {
+        await flushSettingsToFile().catch(() => {});
+      }
+
       // Reload page to apply changes
       alert(t('importSuccess'));
       location.reload();
@@ -786,6 +794,11 @@ function broadcastDataFolder(targetWindow) {
   postToToolFrames({ type: STUDIO_SET_DATA_FOLDER, handle: hubDataFolderHandle }, targetWindow);
 }
 
+// 设置从磁盘恢复后通知工具页：它们的表单可能还停在空值上，需要重读一次 localStorage
+function broadcastSettingsRestored(targetWindow) {
+  postToToolFrames({ type: STUDIO_SETTINGS_RESTORED }, targetWindow);
+}
+
 async function chooseDataFolder() {
   if (typeof window.showDirectoryPicker !== 'function') {
     alert(t('dataFolderUnsupported'));
@@ -799,6 +812,13 @@ async function chooseDataFolder() {
       await hubDbSet(HUB_DATA_FOLDER_KEY, handle);
     } catch {
       // 句柄无法持久化时仍可用，仅刷新后需重新选择
+    }
+    // 关键顺序：先从该目录读回设置，再写盘。
+    // 否则「浏览器数据被清 → 内存为空 → 选回原目录」会把磁盘上的好数据直接覆盖成空。
+    const restored = await restoreSettingsFromFolder({ onlyMissing: true });
+    if (restored) {
+      applyRestoredPreferences();
+      broadcastSettingsRestored();
     }
     broadcastDataFolder();
     scheduleDataFolderRebroadcast();
@@ -840,9 +860,30 @@ function scheduleDataFolderRebroadcast() {
 // ═══════════════════════════════════════════════════════════
 
 const SETTINGS_FILE_NAME = 'studio-settings.json';
-const SETTINGS_FILE_VERSION = '1.0';
+const SETTINGS_FILE_VERSION = '1.1';
 const SETTINGS_SYNC_INTERVAL_MS = 3000;
 const SETTINGS_SYNC_DEBOUNCE_MS = 1000;
+// 工具页通知「我刚把设置写进 localStorage，请尽快落盘」
+const STUDIO_SETTINGS_CHANGED = 'studio:settings-changed';
+// Hub 从磁盘恢复完设置后通知工具页（工具页可能早于恢复完成就已加载）
+const STUDIO_SETTINGS_RESTORED = 'studio:settings-restored';
+// 粘性配置：任何时刻都不允许被「空值」覆盖成空（浏览器数据被清后最常见的事故）
+const SETTINGS_STICKY_KEYS = ['image-captioner-config'];
+
+// 判断图片描述的 API 配置是否为空（serverUrl/提示词都有默认值，只有 key 与 model 能反映真实配置）
+function isBlankApiConfig(raw) {
+  if (raw === undefined || raw === null) return true;
+  let config = raw;
+  if (typeof raw === 'string') {
+    try {
+      config = JSON.parse(raw);
+    } catch {
+      return false; // 解析不了就当作有内容，宁可保留
+    }
+  }
+  if (!config || typeof config !== 'object') return true;
+  return !String(config.apiKey || '').trim() && !String(config.model || '').trim();
+}
 
 // 受管 key：Hub 自身 + 各工具的设置类 localStorage（进度按前缀收集）
 const SETTINGS_MANAGED_KEYS = [
@@ -882,12 +923,43 @@ function snapshotToPayload(snapshot) {
   });
 }
 
+// 合并写盘：磁盘上的关键配置永远不会被「内存里的空值」冲掉
+// 只对「粘性」key 生效（API 配置），其它 key 一律以内存快照为准，
+// 这样用户主动清空预设/进度时不会被文件里的旧值复活。
+async function mergeWithExistingSettings(snapshot) {
+  const existing = await readSettingsFile();
+  if (!existing || !existing.settings) return snapshot;
+
+  const merged = { ...snapshot };
+  let rescued = false;
+  for (const key of SETTINGS_STICKY_KEYS) {
+    const fileValue = existing.settings[key];
+    if (fileValue === undefined || isBlankApiConfig(fileValue)) continue;
+    const nextValue = merged[key];
+    // 内存里没有这条 / 内存里是空配置 → 保留文件里的完整配置
+    if (nextValue !== undefined && !isBlankApiConfig(nextValue)) continue;
+    merged[key] = fileValue;
+    try {
+      localStorage.setItem(key, String(fileValue));
+    } catch {
+      // localStorage 不可用时至少保住文件
+    }
+    rescued = true;
+  }
+  if (rescued) {
+    broadcastSettingsRestored();
+    console.warn('studio-settings.json 中的 API 配置比内存更新，已保留磁盘版本');
+  }
+  return merged;
+}
+
 async function writeSettingsFile(snapshot) {
   if (!hubDataFolderHandle) return;
   try {
+    const merged = await mergeWithExistingSettings(snapshot);
     const fileHandle = await hubDataFolderHandle.getFileHandle(SETTINGS_FILE_NAME, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(snapshotToPayload(snapshot));
+    await writable.write(snapshotToPayload(merged));
     await writable.close();
   } catch (error) {
     console.warn('Failed to write studio-settings.json:', error);
@@ -907,18 +979,36 @@ async function readSettingsFile() {
   }
 }
 
-// 以文件夹文件为准恢复受管 key；返回是否发生了恢复
-async function restoreSettingsFromFolder() {
+// 以文件夹文件为准恢复受管 key。
+// onlyMissing=true 时只补内存里缺失（或关键 key 为空）的条目，用于用户手动重选目录，
+// 避免把当前会话里刚改过的设置覆盖掉。返回是否真的恢复了内容。
+async function restoreSettingsFromFolder({ onlyMissing = false } = {}) {
   const data = await readSettingsFile();
   if (!data) return false;
+
+  let restored = false;
   for (const [key, value] of Object.entries(data.settings)) {
+    const current = localStorage.getItem(key);
+    const fileValue = String(value);
+    if (current === fileValue) continue;
+
+    const isSticky = SETTINGS_STICKY_KEYS.includes(key);
+    const currentBlank = isSticky && isBlankApiConfig(current);
+    const fileBlank = isSticky && isBlankApiConfig(fileValue);
+    // 无论哪种恢复模式，都不允许用文件里的空配置盖掉内存里的完整 API 配置
+    if (fileBlank && !currentBlank && current !== null) continue;
+
+    const shouldWrite = onlyMissing ? current === null || (isSticky && currentBlank) : true;
+    if (!shouldWrite) continue;
+
     try {
-      localStorage.setItem(key, String(value));
+      localStorage.setItem(key, fileValue);
+      restored = true;
     } catch {
       // 单条写入失败不阻断整体恢复
     }
   }
-  return true;
+  return restored;
 }
 
 let lastSyncedSnapshotJson = null;
@@ -941,14 +1031,14 @@ function scheduleSettingsFlush() {
 }
 
 function flushSettingsToFile() {
-  if (!hubDataFolderHandle) return;
+  if (!hubDataFolderHandle) return Promise.resolve();
   if (settingsDebounceTimer) {
     window.clearTimeout(settingsDebounceTimer);
     settingsDebounceTimer = null;
   }
   const snapshot = collectSettingsSnapshot();
   lastSyncedSnapshotJson = JSON.stringify(snapshot);
-  writeSettingsFile(snapshot);
+  return writeSettingsFile(snapshot);
 }
 
 function startSettingsSync() {
@@ -981,10 +1071,15 @@ function showStorageChoiceDialog({ mode }) {
       return;
     }
     const reauth = mode === 'reauth';
+    // 浏览器数据被清空后，内存里没有任何配置：提示用户选回原文件夹即可恢复
+    const needsRestore = mode === 'choose' && localStorage.getItem('image-captioner-config') === null;
     // 弹窗打开期间用户可点语言按钮切换语言，文案需整体重填
     const applyDialogText = () => {
       if (storageChoiceTitle) storageChoiceTitle.textContent = t(reauth ? 'storageReauthTitle' : 'storageChoiceTitle');
-      if (storageChoiceDesc) storageChoiceDesc.textContent = t(reauth ? 'storageReauthDesc' : 'storageChoiceDesc');
+      if (storageChoiceDesc) {
+        storageChoiceDesc.textContent =
+          t(reauth ? 'storageReauthDesc' : 'storageChoiceDesc') + (needsRestore ? ' ' + t('storageChoiceRestoreHint') : '');
+      }
       storageFolderBtn.textContent = t(reauth ? 'storageReauthFolderBtn' : 'storageChoiceFolderBtn');
       storageCancelLink.textContent = t('storageChoiceCancel');
       if (storageChoiceLangBtn) {
@@ -1116,12 +1211,17 @@ for (const frame of getToolFrames()) {
 }
 
 // 工具页就绪握手：无论 Hub 恢复与 iframe 加载谁先完成，都能拿到当前句柄
+// 同时工具页报告「我改了设置」时，立刻触发一次落盘（不等 3 秒轮询）
 window.addEventListener('message', (event) => {
-  if (event.data?.type !== STUDIO_FRAME_READY) return;
-  // 只回应本页自己的工具页，避免把目录句柄交给第三方页面
+  const type = event.data?.type;
+  if (type !== STUDIO_FRAME_READY && type !== STUDIO_SETTINGS_CHANGED) return;
   if (event.origin !== window.location.origin) return;
   const isToolFrame = getToolFrames().some((frame) => frame.contentWindow === event.source);
   if (!isToolFrame) return;
+  if (type === STUDIO_SETTINGS_CHANGED) {
+    scheduleSettingsFlush();
+    return;
+  }
   broadcastDataFolder(event.source);
 });
 
