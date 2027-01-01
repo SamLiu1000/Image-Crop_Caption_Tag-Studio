@@ -43,7 +43,7 @@ const I18N = {
     prevBtn: '上一张',
     nextBtn: '下一张',
     saveBtn: '裁切并保存',
-    statusReady: '请选择图片或导入图片文件夹',
+    statusReady: '请选择图片、导入文件夹，或将图片拖入画布',
     navEmpty: '未加载图片',
     sizeTitle: '尺寸',
     widthLabel: '宽',
@@ -68,7 +68,7 @@ const I18N = {
     cropInfoTitle: '裁切信息',
     cropInfoWaiting: '等待加载图片',
     tipsTitle: '操作提示',
-    tipsText: '裁切框模式：\n• 拖动框内移动裁切框\n• 拖动边或角调整裁切框\n• Ctrl + 拖动可锁定比例\n• 滚轮缩放裁切框\n• 拖动底部缩放条调整预览缩放（双击恢复 100%）\n• 图片放大超出画布时，拖动遮罩区域平移取景\n\n快捷键：\n• WASD 切换上一张 / 下一张\n• 方向键微调裁切框位置\n• R 交换宽高\n• Q 勾选固定导出尺寸\n• E 切换预设尺寸\n\n参考线：\n• 点击"竖边界 / 横边界"添加参考线\n• 拖动参考线调整位置\n• 右键点击参考线可删除\n• 裁切框不会越过参考线\n• 参考线会保留到切换后的图片\n\n图片自由变换模式：\n• 裁切框可自由拖动、拉伸，与普通模式一致\n• 框外拖动图片移动取景\n• Shift + 滚轮旋转图片\n• 拖动底部缩放条缩放图片（双击恢复 100%）\n• 导出结果与框内内容保持一致',
+    tipsText: '支持把单张或多张图片直接拖入画布导入编辑。\n裁切框模式：\n• 拖动框内移动裁切框\n• 拖动边或角调整裁切框\n• Ctrl + 拖动可锁定比例\n• 滚轮缩放裁切框\n• 拖动底部缩放条调整预览缩放（双击恢复 100%）\n• 图片放大超出画布时，拖动遮罩区域平移取景\n\n快捷键：\n• WASD 切换上一张 / 下一张\n• 方向键微调裁切框位置\n• R 交换宽高\n• Q 勾选固定导出尺寸\n• E 切换预设尺寸\n\n参考线：\n• 点击"竖边界 / 横边界"添加参考线\n• 拖动参考线调整位置\n• 右键点击参考线可删除\n• 裁切框不会越过参考线\n• 参考线会保留到切换后的图片\n\n图片自由变换模式：\n• 裁切框可自由拖动、拉伸，与普通模式一致\n• 框外拖动图片移动取景\n• Shift + 滚轮旋转图片\n• 拖动底部缩放条缩放图片（双击恢复 100%）\n• 导出结果与框内内容保持一致',
     zoomInLabel: '放大',
     zoomResetLabel: '重置缩放',
     zoomOutLabel: '缩小',
@@ -90,11 +90,14 @@ const I18N = {
     infoDragCropBox: '拖动裁切框以定义输出区域',
     fillTransparent: '透明',
     fillDisabled: '关闭',
-    canvasHint: '打开图片或导入图片文件夹',
+    canvasHint: '打开图片、导入文件夹，或把图片拖到这里',
     canvasLabelFree: '自由输出：{size} px',
     canvasLabelActual: '实际输出：{size} px',
     canvasLabelCrop: '裁切：{size} px',
     loadedImage: '已加载：{name} ({size})',
+    dropOverlay: '松开鼠标，载入图片',
+    dropNoImage: '未检测到可用的图片文件',
+    dropLoadFailed: '拖入图片失败：{error}',
     previewZoom: '预览缩放：{value}%',
     indexedDbBlobFailed: 'Canvas toBlob failed',
     indexedDbOpenFailed: 'IndexedDB open failed',
@@ -155,7 +158,7 @@ const I18N = {
     prevBtn: 'Previous',
     nextBtn: 'Next',
     saveBtn: 'Crop & Save',
-    statusReady: 'Choose an image or import an image folder',
+    statusReady: 'Choose an image, import a folder, or drag an image onto the canvas',
     navEmpty: 'No image loaded',
     sizeTitle: 'Size',
     widthLabel: 'Width',
@@ -180,7 +183,7 @@ const I18N = {
     cropInfoTitle: 'Crop Info',
     cropInfoWaiting: 'Waiting for image',
     tipsTitle: 'Tips',
-    tipsText: 'Crop box mode:\n• Drag inside the box to move it\n• Drag edges or corners to resize it\n• Hold Ctrl while dragging to lock aspect ratio\n• Use the mouse wheel to scale the crop box\n• Drag the bottom zoom slider to adjust preview zoom (double-click to reset to 100%)\n• When zoomed beyond the canvas, drag the masked area to pan the view\n\nShortcuts:\n• WASD to switch previous / next image\n• Arrow keys to nudge the crop box\n• R to swap width / height\n• Q to toggle fixed output size\n• E to cycle preset size\n\nGuides:\n• Click "Vertical / Horizontal Boundary" to place a guide\n• Drag a guide to move it\n• Right-click a guide to remove it\n• The crop box will not cross guide lines\n• Guides persist when switching images\n\nFree transform mode:\n• The crop box can be freely dragged and resized, same as crop mode\n• Drag outside the box to move the image\n• Shift + mouse wheel rotates the image\n• Drag the bottom zoom slider to scale the image (double-click to reset to 100%)\n• Exported output matches the framed content',
+    tipsText: 'Drag single or multiple images onto the canvas to import and edit them.\nCrop box mode:\n• Drag inside the box to move it\n• Drag edges or corners to resize it\n• Hold Ctrl while dragging to lock aspect ratio\n• Use the mouse wheel to scale the crop box\n• Drag the bottom zoom slider to adjust preview zoom (double-click to reset to 100%)\n• When zoomed beyond the canvas, drag the masked area to pan the view\n\nShortcuts:\n• WASD to switch previous / next image\n• Arrow keys to nudge the crop box\n• R to swap width / height\n• Q to toggle fixed output size\n• E to cycle preset size\n\nGuides:\n• Click "Vertical / Horizontal Boundary" to place a guide\n• Drag a guide to move it\n• Right-click a guide to remove it\n• The crop box will not cross guide lines\n• Guides persist when switching images\n\nFree transform mode:\n• The crop box can be freely dragged and resized, same as crop mode\n• Drag outside the box to move the image\n• Shift + mouse wheel rotates the image\n• Drag the bottom zoom slider to scale the image (double-click to reset to 100%)\n• Exported output matches the framed content',
     zoomInLabel: 'Zoom in',
     zoomResetLabel: 'Reset zoom',
     zoomOutLabel: 'Zoom out',
@@ -202,11 +205,14 @@ const I18N = {
     infoDragCropBox: 'Drag the crop box to define the output area',
     fillTransparent: 'Transparent',
     fillDisabled: 'Disabled',
-    canvasHint: 'Open an image or import an image folder',
+    canvasHint: 'Open an image, import a folder, or drop an image here',
     canvasLabelFree: 'Free output: {size} px',
     canvasLabelActual: 'Actual output: {size} px',
     canvasLabelCrop: 'Crop: {size} px',
     loadedImage: 'Loaded: {name} ({size})',
+    dropOverlay: 'Release to load the image',
+    dropNoImage: 'No supported image file detected',
+    dropLoadFailed: 'Failed to load dropped image: {error}',
     previewZoom: 'Preview zoom: {value}%',
     indexedDbBlobFailed: 'Canvas toBlob failed',
     indexedDbOpenFailed: 'IndexedDB open failed',
@@ -305,6 +311,7 @@ const els = {
   addVLineBtn: document.getElementById('addVLineBtn'),
   addHLineBtn: document.getElementById('addHLineBtn'),
   clearGuidesBtn: document.getElementById('clearGuidesBtn'),
+  canvasPanel: document.querySelector('.canvas-panel'),
 };
 
 const ctx = els.canvas.getContext('2d');
@@ -1174,6 +1181,7 @@ function renderThumbnails() {
     img.src = item.url;
     img.alt = item.file.name;
     img.loading = 'lazy';
+    img.draggable = false; // 避免从缩略图列拖出图片时触发画布拖入逻辑
 
     thumb.appendChild(img);
     thumb.addEventListener('click', async () => {
@@ -2248,7 +2256,98 @@ function nudge(dx, dy) {
   scheduleRedraw();
 }
 
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|bmp|gif|avif)$/i;
+
+function isSupportedImageFile(file) {
+  if (!file) return false;
+  return String(file.type || '').startsWith('image/') || IMAGE_FILE_EXT_RE.test(String(file.name || ''));
+}
+
+function draggedFilesFromEvent(event) {
+  const dt = event.dataTransfer;
+  if (!dt) return [];
+  const types = dt.types ? Array.from(dt.types) : [];
+  if (!types.includes('Files') && !(dt.files && dt.files.length)) return [];
+  return dt.files ? Array.from(dt.files) : [];
+}
+
+let canvasDragDepth = 0;
+
+function setCanvasDragActive(active) {
+  if (!els.canvasPanel) return;
+  els.canvasPanel.classList.toggle('drag-over', !!active);
+}
+
+// 把拖入的图片载入为当前图片列表（单张即只编辑这一张；多张则自动生成缩略图列表）
+async function handleCanvasDrop(event) {
+  const droppedFiles = draggedFilesFromEvent(event);
+  if (!droppedFiles.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  canvasDragDepth = 0;
+  setCanvasDragActive(false);
+
+  const imageFiles = droppedFiles.filter(isSupportedImageFile);
+  if (!imageFiles.length) {
+    setStatus(t('dropNoImage'));
+    return;
+  }
+  try {
+    await loadImageList(imageFiles);
+  } catch (error) {
+    console.error('Failed to load dropped image:', error);
+    setStatus(t('dropLoadFailed', { error: error?.message || error }));
+  }
+}
+
+function bindCanvasDragAndDrop() {
+  if (!els.canvasPanel) return;
+
+  els.canvasPanel.addEventListener('dragenter', (event) => {
+    if (!draggedFilesFromEvent(event).length) return;
+    event.preventDefault();
+    canvasDragDepth += 1;
+    setCanvasDragActive(true);
+  });
+
+  els.canvasPanel.addEventListener('dragover', (event) => {
+    if (!draggedFilesFromEvent(event).length) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    if (!els.canvasPanel.classList.contains('drag-over')) {
+      canvasDragDepth = Math.max(canvasDragDepth, 1);
+      setCanvasDragActive(true);
+    }
+  });
+
+  els.canvasPanel.addEventListener('dragleave', (event) => {
+    if (!els.canvasPanel.classList.contains('drag-over')) return;
+    if (event.relatedTarget && els.canvasPanel.contains(event.relatedTarget)) return;
+    canvasDragDepth = Math.max(0, canvasDragDepth - 1);
+    if (canvasDragDepth === 0) setCanvasDragActive(false);
+  });
+
+  els.canvasPanel.addEventListener('drop', handleCanvasDrop);
+
+  // 落到画布以外时也阻止浏览器直接打开图片；同时复位提示遮罩
+  window.addEventListener('dragover', (event) => {
+    if (draggedFilesFromEvent(event).length) event.preventDefault();
+  });
+  window.addEventListener('drop', (event) => {
+    if (!draggedFilesFromEvent(event).length) return;
+    event.preventDefault();
+    canvasDragDepth = 0;
+    setCanvasDragActive(false);
+  });
+  window.addEventListener('dragend', () => {
+    canvasDragDepth = 0;
+    setCanvasDragActive(false);
+  });
+}
+
 function bindEvents() {
+  bindCanvasDragAndDrop();
+
   els.multiFileInput.addEventListener('change', async (event) => {
     const files = [...event.target.files]
       .filter((file) => file.type.startsWith('image/'))

@@ -316,6 +316,7 @@ input[type="color"] {
 }
 
 .canvas-panel {
+  position: relative;
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   gap: 12px;
@@ -327,6 +328,37 @@ input[type="color"] {
   border-radius: 16px;
   padding: 12px;
   box-shadow: var(--shadow);
+}
+
+/* 单图/多图拖入画布时的提示遮罩 */
+.canvas-drop-overlay {
+  position: absolute;
+  inset: 6px;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel) 93%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
+}
+
+.canvas-panel.drag-over .canvas-drop-overlay {
+  opacity: 1;
+  visibility: visible;
+}
+
+.canvas-drop-overlay-text {
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--btn-text, #fff);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
 .canvas-toolbar {
