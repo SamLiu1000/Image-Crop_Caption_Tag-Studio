@@ -1227,6 +1227,20 @@ window.addEventListener('message', (event) => {
   broadcastDataFolder(event.source);
 });
 
+// 兜底：拖入文件落在工具页之外时，也阻止浏览器直接把文件当成新页面打开
+function eventHasDraggedFiles(event) {
+  const dt = event.dataTransfer;
+  if (!dt) return false;
+  const types = dt.types ? Array.from(dt.types) : [];
+  return types.includes('Files') || !!(dt.files && dt.files.length > 0);
+}
+window.addEventListener('dragover', (event) => {
+  if (eventHasDraggedFiles(event)) event.preventDefault();
+});
+window.addEventListener('drop', (event) => {
+  if (eventHasDraggedFiles(event)) event.preventDefault();
+});
+
 applyLanguage();
 applyTheme();
 setActiveTab(localStorage.getItem(STORAGE_KEYS.activeTab) || 'cropper');

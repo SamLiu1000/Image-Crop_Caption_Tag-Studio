@@ -2263,12 +2263,31 @@ function isSupportedImageFile(file) {
   return String(file.type || '').startsWith('image/') || IMAGE_FILE_EXT_RE.test(String(file.name || ''));
 }
 
+// dragover / dragenter 阶段 Chrome 出于安全原因可能拿不到 files 列表（dt.files 为空），
+// 只能通过 types 里的 'Files' 判断；drop 阶段才读取实际文件。两者必须分开判断，
+// 否则拖入时不会 preventDefault，浏览器就会直接把图片当成新页面打开。
+function eventHasDraggedFiles(event) {
+  const dt = event.dataTransfer;
+  if (!dt) return false;
+  const types = dt.types ? Array.from(dt.types) : [];
+  if (types.includes('Files')) return true;
+  return !!(dt.files && dt.files.length > 0);
+}
+
 function draggedFilesFromEvent(event) {
   const dt = event.dataTransfer;
   if (!dt) return [];
-  const types = dt.types ? Array.from(dt.types) : [];
-  if (!types.includes('Files') && !(dt.files && dt.files.length)) return [];
-  return dt.files ? Array.from(dt.files) : [];
+  if (dt.files && dt.files.length) return Array.from(dt.files);
+  if (dt.items && dt.items.length) {
+    const out = [];
+    for (const item of Array.from(dt.items)) {
+      if (item.kind !== 'file') continue;
+      const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+      if (file) out.push(file);
+    }
+    return out;
+  }
+  return [];
 }
 
 let canvasDragDepth = 0;
@@ -2280,12 +2299,13 @@ function setCanvasDragActive(active) {
 
 // 把拖入的图片载入为当前图片列表（单张即只编辑这一张；多张则自动生成缩略图列表）
 async function handleCanvasDrop(event) {
-  const droppedFiles = draggedFilesFromEvent(event);
-  if (!droppedFiles.length) return;
+  if (!eventHasDraggedFiles(event)) return;
   event.preventDefault();
   event.stopPropagation();
   canvasDragDepth = 0;
   setCanvasDragActive(false);
+  const droppedFiles = draggedFilesFromEvent(event);
+  if (!droppedFiles.length) return;
 
   const imageFiles = droppedFiles.filter(isSupportedImageFile);
   if (!imageFiles.length) {
@@ -2304,14 +2324,14 @@ function bindCanvasDragAndDrop() {
   if (!els.canvasPanel) return;
 
   els.canvasPanel.addEventListener('dragenter', (event) => {
-    if (!draggedFilesFromEvent(event).length) return;
+    if (!eventHasDraggedFiles(event)) return;
     event.preventDefault();
     canvasDragDepth += 1;
     setCanvasDragActive(true);
   });
 
   els.canvasPanel.addEventListener('dragover', (event) => {
-    if (!draggedFilesFromEvent(event).length) return;
+    if (!eventHasDraggedFiles(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
     if (!els.canvasPanel.classList.contains('drag-over')) {
@@ -2331,10 +2351,10 @@ function bindCanvasDragAndDrop() {
 
   // 落到画布以外时也阻止浏览器直接打开图片；同时复位提示遮罩
   window.addEventListener('dragover', (event) => {
-    if (draggedFilesFromEvent(event).length) event.preventDefault();
+    if (eventHasDraggedFiles(event)) event.preventDefault();
   });
   window.addEventListener('drop', (event) => {
-    if (!draggedFilesFromEvent(event).length) return;
+    if (!eventHasDraggedFiles(event)) return;
     event.preventDefault();
     canvasDragDepth = 0;
     setCanvasDragActive(false);
