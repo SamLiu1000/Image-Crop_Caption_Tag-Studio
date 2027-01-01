@@ -680,7 +680,6 @@ function updateConfigButtons() {
     importConfigBtn.title = t('importConfig');
   }
 
-  updateDataFolderText();
   const dataFolderLabelEl = document.getElementById('dataFolderLabel');
   if (dataFolderLabelEl) {
     dataFolderLabelEl.textContent = t('dataFolderLabel');
@@ -697,8 +696,11 @@ function updateConfigButtons() {
 
   // 全局应用 data-i18n 文案（含开屏占位提示、弹窗内按钮等）
   for (const node of document.querySelectorAll('[data-i18n]')) {
+    // 数据目录文本是动态值（已选文件夹名 / 默认「浏览器本地」），不能被默认文案覆盖
+    if (node === dataFolderText) continue;
     node.textContent = t(node.dataset.i18n);
   }
+  updateDataFolderText();
 }
 
 // Override applyLanguage to update config buttons

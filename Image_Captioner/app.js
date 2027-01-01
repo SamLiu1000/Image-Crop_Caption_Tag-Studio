@@ -227,6 +227,12 @@ const I18N = {
     stopRequested: '已请求停止，当前图片处理完成后结束。',
     taskStarted: '开始新的生成任务。',
     dropRejectedWhileRunning: '任务运行中，请等待完成或先停止任务，再拖入新图片。',
+    duplicateSingleSkipped: '该图片已在列表中，已跳过重复添加：{name}',
+    removeImageTitle: '移除图片',
+    confirmRemoveStandaloneImage: '确定移除这张图片吗？\n{name}\n若有缓存副本或已生成结果会一并删除；磁盘上的原始图片不会被删除。',
+    confirmRemoveListImage: '确定从当前列表中移除这张图片吗？\n{name}\n不会删除磁盘上的原始图片。',
+    removeImageWhileRunning: '任务运行中，请先停止任务再移除图片。',
+    imageRemoved: '已移除图片：{name}',
     noResultToCopy: '当前没有可复制的结果。',
     resultCopied: '已复制选中的结果到剪贴板。',
     allResultsCopied: '已复制全部 {count} 条结果（每条一行）。',
@@ -411,6 +417,12 @@ const I18N = {
     stopRequested: 'Stop requested. The task will end after the current image finishes processing.',
     taskStarted: 'Starting a new generation task.',
     dropRejectedWhileRunning: 'A task is running. Wait for it to finish or stop it before dragging in a new image.',
+    duplicateSingleSkipped: 'This image is already in the list; duplicate skipped: {name}',
+    removeImageTitle: 'Remove image',
+    confirmRemoveStandaloneImage: 'Remove this image?\n{name}\nAny cached copy and generated results will also be deleted. The original file on disk will not be deleted.',
+    confirmRemoveListImage: 'Remove this image from the current list?\n{name}\nThe original file on disk will not be deleted.',
+    removeImageWhileRunning: 'A task is running. Stop it before removing images.',
+    imageRemoved: 'Removed image: {name}',
     noResultToCopy: 'There is no result to copy right now.',
     resultCopied: 'The selected result has been copied to the clipboard.',
     copyFailed: 'Copy failed. The browser may have blocked clipboard access.',
@@ -798,10 +810,16 @@ async function writeResultToCacheFolder(item, file, caption, nameOverride = '') 
     for (const part of parts) {
       targetDir = await targetDir.getDirectoryHandle(part, { create: true });
     }
-    const imageHandle = await targetDir.getFileHandle(fileName, { create: true });
-    const imageWritable = await imageHandle.createWritable();
-    await imageWritable.write(file);
-    await imageWritable.close();
+    // 当前处理的就是缓存目录里这张图本身时（刷新后从 captioner-cache 恢复的单图），
+    // 不能再用 createWritable 覆盖原图：会替换掉预览正在读取的 File，导致图片失效、再次生成读不到图。
+    // 此时只更新同名 txt，原图保持不动。
+    const isSameCachedImage = !!item?._entry && item._entry.cacheRelPath === rel;
+    if (!isSameCachedImage) {
+      const imageHandle = await targetDir.getFileHandle(fileName, { create: true });
+      const imageWritable = await imageHandle.createWritable();
+      await imageWritable.write(file);
+      await imageWritable.close();
+    }
     const txtHandle = await targetDir.getFileHandle(`${baseName}.txt`, { create: true });
     const txtWritable = await txtHandle.createWritable();
     await txtWritable.write(caption || '');
@@ -862,7 +880,9 @@ async function collectCacheResults(dirHandle, relPath = '') {
       const txtFile = await (await txtEntry.getFile()).text();
       const caption = (txtFile || '').trim();
       const imageFile = await imageEntry.getFile();
-      const name = relPath ? `${relPath}/${baseName}` : baseName;
+      // 结果名与处理时写入的名字保持一致（含扩展名），刷新后才能与单图多次生成的 _N 命名正确去重
+      const cacheRelPath = relPath ? `${relPath}/${imageEntry.name}` : imageEntry.name;
+      const name = cacheRelPath;
       // 缩略图不在此处生成：逐张解码大图会长时间阻塞界面（缩略条迟迟不出现）。
       // 改为扫描只读字幕 + 保留文件句柄，UI 立即渲染，缩略图由后台任务填充。
       // size/mtime 作为文件指纹，用于下次刷新时复用已持久化的缩略图（文件没变就不必重新解码）
@@ -875,6 +895,7 @@ async function collectCacheResults(dirHandle, relPath = '') {
         // 刷新后直接读文件，不必整目录重新解码原图
         dir: dirHandle,
         thumbName: `${baseName}${THUMB_FILE_SUFFIX}`,
+        cacheRelPath,
         size: imageFile.size,
         mtime: imageFile.lastModified,
         thumbVer: THUMB_VERSION,
@@ -1369,6 +1390,7 @@ async function restoreSinglePreviewFromCache(index = 0) {
   state.files = entries.map((entry) => {
     const v = createVirtualFileItem(entry.file);
     v._entry = entry;
+    v._resultNames = new Set([entry.cacheRelPath || entry.name]);
     if (entry.thumbUrl) v.thumbUrl = entry.thumbUrl;
     return v;
   });
@@ -1635,6 +1657,91 @@ async function deleteSingleCache() {
   saveSessionToCache();
   syncRuntimeToSession();
   log('singleCacheDeleted');
+}
+
+// 删除单图缓存中的一个结果（原图副本 + 同名 txt + 缩略图文件），失败忽略
+async function deleteCachedSingleResultFiles(rel) {
+  if (!state.cacheFolderHandle || !rel) return;
+  try {
+    const cacheRoot = await state.cacheFolderHandle.getDirectoryHandle('captioner-cache', { create: false });
+    const parts = String(rel).split('/');
+    const fileName = parts.pop();
+    if (!fileName) return;
+    const baseName = fileName.replace(/\.[^.]+$/, '');
+    let dir = cacheRoot;
+    for (const part of parts) {
+      dir = await dir.getDirectoryHandle(part, { create: false });
+    }
+    for (const name of [fileName, `${baseName}.txt`, `${baseName}${THUMB_FILE_SUFFIX}`]) {
+      try {
+        await dir.removeEntry(name);
+      } catch {
+        // 文件不存在则忽略
+      }
+    }
+  } catch {
+    // 缓存目录不存在则忽略
+  }
+}
+
+// 删除缩略图列里导入的图片：先确认；独立单图会连同缓存副本/结果一起清理，文件夹来源仅从当前列表移除（不动磁盘原图）
+async function removeImportedImage(index) {
+  if (state.isRunning) {
+    log('removeImageWhileRunning');
+    return;
+  }
+  const item = state.files[index];
+  if (!item) return;
+  const displayName = item.relativePath || item.name || '';
+  const isStandalone = !state.directoryHandle;
+  const confirmKey = isStandalone ? 'confirmRemoveStandaloneImage' : 'confirmRemoveListImage';
+  if (!window.confirm(t(confirmKey, { name: displayName }))) return;
+
+  const resultNames = new Set();
+  if (isStandalone) {
+    if (item._resultNames) {
+      for (const name of item._resultNames) resultNames.add(name);
+    }
+    if (item._entry) resultNames.add(item._entry.cacheRelPath || item._entry.name);
+  }
+
+  state.files.splice(index, 1);
+  const currentIndexBefore = state.currentIndex;
+  if (index < currentIndexBefore) {
+    state.currentIndex = currentIndexBefore - 1;
+  } else if (index === currentIndexBefore && state.currentIndex >= state.files.length) {
+    state.currentIndex = state.files.length - 1;
+  }
+
+  if (isStandalone) {
+    const last = state.files[state.files.length - 1];
+    state.singleFileSource = last ? (last.sourceFile || last.file || null) : null;
+    if (resultNames.size) {
+      for (const rel of resultNames) {
+        await deleteCachedSingleResultFiles(rel);
+      }
+      const before = state.singleResults.length;
+      state.singleResults = state.singleResults.filter(
+        (entry) => !resultNames.has(entry.cacheRelPath || entry.name) && !resultNames.has(entry.name),
+      );
+      if (state.singleResults.length !== before) {
+        if (!state.activeFolderName) state.results = state.singleResults;
+        if (state.selectedResultId != null && !state.results.some((entry) => entry.id === state.selectedResultId)) {
+          state.selectedResultId = null;
+        }
+        renderResults();
+        renderFolderChips();
+      }
+    }
+  }
+
+  state.currentPreviewItem = null;
+  renderThumbStrip();
+  await renderPreview();
+  syncStats();
+  saveSessionToCache();
+  syncRuntimeToSession();
+  log('imageRemoved', { name: displayName });
 }
 
 async function restoreFolderDirectory(name) {
@@ -2489,6 +2596,25 @@ async function loadSingleFile(file) {
 
   // 拖入单图总是单独处理：从文件夹模式切回单图模式（清空文件夹列表），或单图模式继续累加
   const switchingFromFolder = !!state.directoryHandle && !state.singleFileMode;
+  // 同一张图重复拖入：单图模式下按「文件名 + 大小」去重，直接定位到已有项，不重复存储
+  if (state.singleFileMode && !switchingFromFolder) {
+    const sig = `${file.name}|${file.size}`;
+    const existingIndex = state.files.findIndex((item) => {
+      const src = item.sourceFile || item.file;
+      return src && `${src.name}|${src.size}` === sig;
+    });
+    if (existingIndex >= 0) {
+      state.currentIndex = existingIndex;
+      enterSingleView();
+      renderThumbStrip();
+      await renderPreview();
+      const cell = els.thumbStrip.querySelector(`.thumb-cell[data-index="${existingIndex}"]`);
+      if (cell) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      log('duplicateSingleSkipped', { name: file.name });
+      saveSessionToCache();
+      return;
+    }
+  }
   state.singleFileMode = true;
   state.singleFileSource = file;
   state.directoryHandle = null;
@@ -2569,9 +2695,13 @@ async function switchMode(mode) {
         state.files = [createVirtualFileItem(state.singleFileSource)];
         state.currentIndex = 0;
       } else if (state.singleResults.length && state.singleResults[state.singleResults.length - 1].file) {
-        const cachedFile = state.singleResults[state.singleResults.length - 1].file;
+        const cachedEntry = state.singleResults[state.singleResults.length - 1];
+        const cachedFile = cachedEntry.file;
         state.singleFileSource = cachedFile;
-        state.files = [createVirtualFileItem(cachedFile)];
+        const restoredItem = createVirtualFileItem(cachedFile);
+        restoredItem._entry = cachedEntry;
+        restoredItem._resultNames = new Set([cachedEntry.cacheRelPath || cachedEntry.name]);
+        state.files = [restoredItem];
         state.currentIndex = 0;
       } else {
         state.files = [];
@@ -2761,11 +2891,12 @@ function renderThumbStrip() {
   els.thumbStrip.hidden = !state.files.length;
   if (els.thumbSortBar) els.thumbSortBar.hidden = !state.files.length;
   state.files.forEach((item, index) => {
-    const cell = document.createElement('button');
-    cell.type = 'button';
+    const cell = document.createElement('div');
     cell.className = 'thumb-cell';
     cell.dataset.index = String(index);
     cell.title = item.relativePath;
+    cell.setAttribute('role', 'button');
+    cell.tabIndex = 0;
     if (item.thumbUrl) {
       cell.appendChild(buildThumbImage(item.thumbUrl, item.name));
     } else {
@@ -2774,9 +2905,31 @@ function renderThumbStrip() {
       pending.textContent = '…';
       cell.appendChild(pending);
     }
+    // 删除导入图片的红叉按钮（点击先确认；独立单图会清理缓存副本与结果，不删磁盘原图）
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'thumb-remove-btn';
+    removeBtn.textContent = '×';
+    removeBtn.title = t('removeImageTitle');
+    removeBtn.setAttribute('aria-label', `${t('removeImageTitle')}: ${item.name || ''}`);
+    removeBtn.addEventListener('pointerdown', (event) => event.stopPropagation());
+    removeBtn.addEventListener('keydown', (event) => event.stopPropagation());
+    removeBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      removeImportedImage(index);
+    });
+    cell.appendChild(removeBtn);
     cell.addEventListener('pointerdown', (event) => {
+      if (event.target.closest && event.target.closest('.thumb-remove-btn')) return;
       // 记录按下位置；selection 由容器级 pointerup 统一判定（避免 click 被取消/被重建吞掉）
       thumbPress = { index, x: event.clientX, y: event.clientY };
+    });
+    cell.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activateThumbIndex(index);
+      }
     });
     els.thumbStrip.appendChild(cell);
   });
@@ -3379,22 +3532,32 @@ function setTaskButtonsDisabled(disabled) {
   els.stopBtn.disabled = !disabled;
 }
 
+// 结果名的去扩展名比较键：兼容旧缓存里不带扩展名的结果名（hello 与 hello.jpg 视为同一张图）
+function resultNameStem(name) {
+  const leaf = String(name || '').split('/').pop();
+  const extIndex = leaf.lastIndexOf('.');
+  return (extIndex > 0 ? leaf.slice(0, extIndex) : leaf).toLowerCase();
+}
+
 // 单图模式：为多次生成分配唯一结果名（hello.jpg → hello.jpg, hello_2.jpg, hello_3.jpg …）
 function nextSingleResultName(baseName) {
-  const existing = state.singleResults.map((item) => item.name);
-  if (!existing.includes(baseName)) return baseName;
+  const existingStems = state.singleResults.map((item) => resultNameStem(item.name));
   const extIndex = baseName.lastIndexOf('.');
   const stem = extIndex > 0 ? baseName.slice(0, extIndex) : baseName;
   const ext = extIndex > 0 ? baseName.slice(extIndex) : '';
+  if (!existingStems.includes(stem.toLowerCase())) return baseName;
   let n = 2;
-  while (existing.includes(`${stem}_${n}${ext}`)) n += 1;
+  while (existingStems.includes(`${stem}_${n}`.toLowerCase())) n += 1;
   return `${stem}_${n}${ext}`;
 }
 
 // 单图合并：前置/追加应合并进该图原有的同名结果（原来的 txt），而不是编号副本
-// 取 name === baseName 的那条结果的 caption 作为基准；尚无则该图没有旧话，返回空
+// 取 name === baseName（或去扩展名后同名）的那条结果的 caption 作为基准；尚无则该图没有旧话，返回空
 function getSingleBaseCaption(baseName) {
-  const base = state.singleResults.find((item) => item.name === baseName);
+  const exact = state.singleResults.find((item) => item.name === baseName);
+  if (exact) return exact.caption || '';
+  const stem = resultNameStem(baseName);
+  const base = state.singleResults.find((item) => resultNameStem(item.name) === stem);
   return base?.caption || '';
 }
 
@@ -3458,6 +3621,12 @@ async function processItem(item, config, combineMode, progressSet, singleExistin
   }
   if (isStopRequested()) return;
   const entry = addResultEntry(resultName, finalCaption, thumbUrl);
+  if (entry && !state.directoryHandle) {
+    // 记录这张导入单图对应的结果名，供红叉移除时一并清理缓存副本与结果
+    if (!item._resultNames) item._resultNames = new Set();
+    if (item._entry) item._resultNames.add(item._entry.cacheRelPath || item._entry.name);
+    item._resultNames.add(resultName);
+  }
   const targetDir = await writeResultToCacheFolder(item, file, finalCaption, resultName);
   // 新生成的缩略图随结果一起落盘，刷新后从缓存文件夹直接读取，无需重新解码
   if (entry && targetDir) {
@@ -3989,6 +4158,10 @@ function bindEvents() {
   });
   els.thumbStrip.addEventListener('pointerup', (event) => {
     if (!thumbPress) return;
+    if (event.target.closest && event.target.closest('.thumb-remove-btn')) {
+      thumbPress = null;
+      return;
+    }
     const dx = event.clientX - thumbPress.x;
     const dy = event.clientY - thumbPress.y;
     if (dx * dx + dy * dy > 100) {

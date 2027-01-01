@@ -1067,9 +1067,11 @@ textarea {
 .thumb-sort-bar {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
   margin-left: auto;
-  width: 106px;
+  width: auto;
   flex: 0 0 auto;
 }
 
@@ -1078,8 +1080,8 @@ textarea {
 }
 
 .thumb-sort-btn {
-  flex: 1 1 0;
-  padding: 3px 2px;
+  flex: 0 0 auto;
+  padding: 3px 5px;
   font-size: 10px;
   line-height: 1.2;
   white-space: nowrap;
@@ -1122,6 +1124,7 @@ textarea {
 }
 
 .thumb-strip .thumb-cell {
+  position: relative;
   flex: 0 0 auto;
   /* 宽度撑满缩略条、高度按 1:1 撑开，尺寸与图片裁切工具的缩略图一致 */
   width: 100%;
@@ -1132,6 +1135,33 @@ textarea {
   background: var(--input-bg);
   overflow: hidden;
   cursor: pointer;
+}
+
+.thumb-strip .thumb-cell .thumb-remove-btn {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: rgba(220, 38, 38, 0.92);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.thumb-strip .thumb-cell .thumb-remove-btn:hover {
+  background: #ef4444;
+  transform: scale(1.08);
 }
 
 .thumb-strip .thumb-cell.current {
