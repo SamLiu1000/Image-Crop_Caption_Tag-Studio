@@ -711,10 +711,14 @@ function stripResultFiles(results) {
 // 会话快照只保留目录句柄与轻量状态，图片/结果/缩略图一律落盘在缓存文件夹。
 
 async function saveSessionToCache() {
+  // 文件夹模式的目录句柄可能因权限尚未授予而暂存在 pending 里：
+  // 保存会话时不能把它写成 null，否则刷新/重开后会丢掉上次的文件夹关联。
+  const fallbackHandle = state.singleFileMode ? null : (state.pendingFolderHandle || null);
+  const fallbackLabel = state.singleFileMode ? '' : (state.pendingFolderLabel || '');
   const session = {
     mode: state.singleFileMode ? 'single' : 'folder',
-    directoryHandle: state.directoryHandle || null,
-    directoryLabel: state.directoryLabel || '',
+    directoryHandle: state.directoryHandle || fallbackHandle,
+    directoryLabel: state.directoryLabel || fallbackLabel,
     currentIndex: state.currentIndex,
     cacheFolderHandle: state.cacheFolderHandle || null,
     activeFolderName: state.activeFolderName || '',
@@ -1826,6 +1830,13 @@ async function restoreCachedSession() {
   enterSingleView();
 
   if (!cachedSession) return;
+
+  // 先记住刷新前正在查看的文件夹结果视图。
+  // 之前这里要等 folderResults 加载后才恢复，但扫描缓存前 activeFolderName 已被 enterSingleView 清空，
+  // 扫描时读到的“上次视图”就变成了单图视图，导致刷新后文件夹结果看起来全部丢失。
+  if (typeof cachedSession.activeFolderName === 'string' && cachedSession.activeFolderName) {
+    state.activeFolderName = cachedSession.activeFolderName;
+  }
 
   importTimes.clear();
   if (cachedSession.importTimes && typeof cachedSession.importTimes === 'object') {
