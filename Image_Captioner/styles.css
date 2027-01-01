@@ -1332,6 +1332,56 @@ textarea {
   flex: 1 1 auto;
 }
 
+.result-caption-count {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--seg-active-bg);
+  color: var(--primary);
+  font-size: 9px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+
+/* 同一张图的多条提示词：在一个结果卡片内按行展示 */
+.result-captions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.result-caption-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-muted);
+}
+
+.result-caption-index {
+  flex: 0 0 auto;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--seg-active-bg);
+  color: var(--primary);
+  font-size: 10px;
+  line-height: 17px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.result-caption-line .result-caption {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .log-block {
   margin-top: 12px;
   border-radius: var(--radius-lg);

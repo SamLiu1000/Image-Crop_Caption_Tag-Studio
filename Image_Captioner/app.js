@@ -238,6 +238,7 @@ const I18N = {
     allResultsCopied: '已复制全部 {count} 条结果（每条一行）。',
     copyFailed: '复制失败，浏览器可能拒绝了剪贴板访问。',
     resultItemCopyBtn: '复制',
+    resultPromptCount: '{count} 条提示词',
     resultItemCopied: '已复制结果：{name}',
     logCleared: '日志已清空。',
     directoryRescanned: '已重新扫描目录，当前图片数量：{count}',
@@ -427,6 +428,7 @@ const I18N = {
     resultCopied: 'The selected result has been copied to the clipboard.',
     copyFailed: 'Copy failed. The browser may have blocked clipboard access.',
     resultItemCopyBtn: 'Copy',
+    resultPromptCount: '{count} prompts',
     resultItemCopied: 'Copied result: {name}',
     logCleared: 'Log cleared.',
     directoryRescanned: 'Directory rescanned. Current image count: {count}',
@@ -707,6 +709,31 @@ function stripResultFiles(results) {
   return results.map((item) => ({ ...item, file: undefined, dir: undefined }));
 }
 
+// 把提示词文本按行拆成多条（同一个 .txt 可保存同一张图的多条提示词，一行一条）
+function splitCaptionLines(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+// 取结果条目的全部提示词：新数据用 captions 数组，旧数据回退到按行拆分 caption
+function getEntryCaptions(entry) {
+  if (entry && Array.isArray(entry.captions)) {
+    const clean = entry.captions.map((line) => String(line ?? '').trim()).filter(Boolean);
+    if (clean.length) return clean;
+  }
+  return splitCaptionLines(entry?.caption || '');
+}
+
+// 同步 captions 数组与兼容字段 caption（多行文本）
+function syncEntryCaption(entry, captions) {
+  const clean = (captions || []).map((line) => String(line ?? '').trim()).filter(Boolean);
+  entry.captions = clean;
+  entry.caption = clean.join('\n');
+  return clean;
+}
+
 // 结果数据不再缓存在浏览器（IndexedDB）里：唯一来源是数据文件夹扫描。
 // 会话快照只保留目录句柄与轻量状态，图片/结果/缩略图一律落盘在缓存文件夹。
 
@@ -882,7 +909,8 @@ async function collectCacheResults(dirHandle, relPath = '') {
     if (!imageEntry) continue;
     try {
       const txtFile = await (await txtEntry.getFile()).text();
-      const caption = (txtFile || '').trim();
+      const captions = splitCaptionLines(txtFile);
+      const caption = captions.join('\n');
       const imageFile = await imageEntry.getFile();
       // 结果名与处理时写入的名字保持一致（含扩展名），刷新后才能与单图多次生成的 _N 命名正确去重
       const cacheRelPath = relPath ? `${relPath}/${imageEntry.name}` : imageEntry.name;
@@ -893,6 +921,7 @@ async function collectCacheResults(dirHandle, relPath = '') {
       results.push({
         name,
         caption,
+        captions,
         thumbUrl: '',
         file: imageFile,
         // 结果所在目录与缩略图文件名：缩略图持久化在缓存文件夹里（与原图同目录），
@@ -1108,12 +1137,18 @@ function sanitizeImportedResults(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item) => item && typeof item === 'object' && typeof item.name === 'string')
-    .map((item) => ({
-      id: Number(item.id) || 0,
-      name: item.name,
-      caption: String(item.caption ?? ''),
-      thumbUrl: typeof item.thumbUrl === 'string' ? item.thumbUrl : '',
-    }));
+    .map((item) => {
+      const captions = Array.isArray(item.captions)
+        ? item.captions.map((line) => String(line ?? '').trim()).filter(Boolean)
+        : splitCaptionLines(item.caption ?? '');
+      return {
+        id: Number(item.id) || 0,
+        name: item.name,
+        caption: captions.join('\n'),
+        captions,
+        thumbUrl: typeof item.thumbUrl === 'string' ? item.thumbUrl : '',
+      };
+    });
 }
 
 function applyImportedConfig(data, mode) {
@@ -1915,9 +1950,16 @@ function buildResultItem(entry) {
   const fileNameRow = document.createElement('div');
   fileNameRow.className = 'result-file-row';
 
+  const captions = getEntryCaptions(entry);
   const fileName = document.createElement('div');
   fileName.className = 'result-file-name';
   fileName.textContent = entry.name;
+  if (captions.length > 1) {
+    const countBadge = document.createElement('span');
+    countBadge.className = 'result-caption-count';
+    countBadge.textContent = t('resultPromptCount', { count: captions.length });
+    fileName.appendChild(countBadge);
+  }
 
   // 右上角删除按钮
   const deleteBtn = document.createElement('button');
@@ -1933,9 +1975,28 @@ function buildResultItem(entry) {
   fileNameRow.appendChild(fileName);
   fileNameRow.appendChild(deleteBtn);
 
-  const caption = document.createElement('div');
-  caption.className = 'result-caption';
-  caption.textContent = entry.caption;
+  let caption;
+  if (captions.length > 1) {
+    caption = document.createElement('div');
+    caption.className = 'result-captions';
+    captions.forEach((text, index) => {
+      const line = document.createElement('div');
+      line.className = 'result-caption-line';
+      const indexEl = document.createElement('span');
+      indexEl.className = 'result-caption-index';
+      indexEl.textContent = `${index + 1}`;
+      const textEl = document.createElement('div');
+      textEl.className = 'result-caption';
+      textEl.textContent = text;
+      line.appendChild(indexEl);
+      line.appendChild(textEl);
+      caption.appendChild(line);
+    });
+  } else {
+    caption = document.createElement('div');
+    caption.className = 'result-caption';
+    caption.textContent = captions[0] || '';
+  }
 
   // 右下角复制按钮
   const copyBtn = document.createElement('button');
@@ -1945,7 +2006,7 @@ function buildResultItem(entry) {
   copyBtn.title = t('copyCaptionBtn');
   copyBtn.addEventListener('click', async (event) => {
     event.stopPropagation();
-    if (await copyTextToClipboard(entry.caption)) {
+    if (await copyTextToClipboard(getEntryCaptions(entry).join('\n'))) {
       log('resultItemCopied', { name: entry.name });
     }
   });
@@ -2022,15 +2083,36 @@ function getActiveResultsTarget() {
   return state.singleResults;
 }
 
-function addResultEntry(name, caption, thumbUrl) {
-  state.resultSeq += 1;
-  const entry = { id: state.resultSeq, name, caption, thumbUrl, thumbVer: THUMB_VERSION };
+function addResultEntry(name, caption, thumbUrl, options = {}) {
+  const combineMode = options.combineMode || 'none';
   const target = getActiveResultsTarget();
-  // 同一文件名已存在结果时（多次处理同一文件夹），替换旧条目避免重复
-  const existingIndex = target.findIndex((item) => item.name === name);
+  const isStandalone = !state.directoryHandle;
+  // 独立单图复用同一张图片名（不再生成 hello_2 / hello_3 克隆）；兼容旧缓存里去掉扩展名的同名条目
+  const existingIndex = target.findIndex((item) => item.name === name || (isStandalone && resultNameStem(item.name) === resultNameStem(name)));
+  let entry;
   if (existingIndex >= 0) {
-    target[existingIndex] = entry;
+    entry = target[existingIndex];
+    const prevCaptions = getEntryCaptions(entry);
+    let nextCaptions;
+    if (isStandalone) {
+      // 同一张单图多次生成：提示词追加进同一个结果；前置/追加模式则改写最后一条提示词
+      if (combineMode !== 'none' && prevCaptions.length) {
+        nextCaptions = [...prevCaptions.slice(0, -1), caption];
+      } else {
+        nextCaptions = [...prevCaptions, caption];
+      }
+    } else {
+      // 文件夹模式保持原语义：同名结果替换，txt 仍为单条
+      nextCaptions = [caption];
+    }
+    syncEntryCaption(entry, nextCaptions);
+    if (thumbUrl) {
+      entry.thumbUrl = thumbUrl;
+      entry.thumbVer = THUMB_VERSION;
+    }
   } else {
+    state.resultSeq += 1;
+    entry = { id: state.resultSeq, name, caption, captions: [caption], thumbUrl, thumbVer: THUMB_VERSION };
     target.push(entry);
   }
   state.results = target;
@@ -3550,26 +3632,14 @@ function resultNameStem(name) {
   return (extIndex > 0 ? leaf.slice(0, extIndex) : leaf).toLowerCase();
 }
 
-// 单图模式：为多次生成分配唯一结果名（hello.jpg → hello.jpg, hello_2.jpg, hello_3.jpg …）
-function nextSingleResultName(baseName) {
-  const existingStems = state.singleResults.map((item) => resultNameStem(item.name));
-  const extIndex = baseName.lastIndexOf('.');
-  const stem = extIndex > 0 ? baseName.slice(0, extIndex) : baseName;
-  const ext = extIndex > 0 ? baseName.slice(extIndex) : '';
-  if (!existingStems.includes(stem.toLowerCase())) return baseName;
-  let n = 2;
-  while (existingStems.includes(`${stem}_${n}`.toLowerCase())) n += 1;
-  return `${stem}_${n}${ext}`;
-}
-
-// 单图合并：前置/追加应合并进该图原有的同名结果（原来的 txt），而不是编号副本
-// 取 name === baseName（或去扩展名后同名）的那条结果的 caption 作为基准；尚无则该图没有旧话，返回空
+// 单图合并：前置/追加改写该图最后一条提示词；取同名结果最后一条作为合并基准，尚无则返回空
 function getSingleBaseCaption(baseName) {
   const exact = state.singleResults.find((item) => item.name === baseName);
-  if (exact) return exact.caption || '';
   const stem = resultNameStem(baseName);
-  const base = state.singleResults.find((item) => resultNameStem(item.name) === stem);
-  return base?.caption || '';
+  const base = exact || state.singleResults.find((item) => resultNameStem(item.name) === stem);
+  if (!base) return '';
+  const captions = getEntryCaptions(base);
+  return captions.length ? captions[captions.length - 1] : '';
 }
 
 // 独立单图：从 captioner-cache 读该图同名 txt 的真实内容，作为前置/追加合并基准。
@@ -3587,7 +3657,8 @@ async function readSingleCacheCaption(baseName) {
     }
     const txtHandle = await dir.getFileHandle(`${stem}.txt`);
     const file = await txtHandle.getFile();
-    return (await file.text()).trim();
+    const lines = splitCaptionLines(await file.text());
+    return lines.length ? lines[lines.length - 1] : '';
   } catch {
     return '';
   }
@@ -3595,11 +3666,8 @@ async function readSingleCacheCaption(baseName) {
 
 async function processItem(item, config, combineMode, progressSet, singleExistingCaption = '') {
   const baseName = item.relativePath;
-  // 文件夹上下文（无论单图/文件夹模式）：始终用原图同名文件名，缓存/写回都在该文件夹同名子目录；
-  // 独立单图（无文件夹）：普通「生成」递增序号（多生成挑一条），前置/追加则合并进原图同名结果
-  const resultName = state.directoryHandle
-    ? baseName
-    : (combineMode !== 'none' ? baseName : nextSingleResultName(baseName));
+  // 无论文件夹还是独立单图，始终复用原图同名文件：同一张图多次生成只往同一个 txt 追加提示词，不产生图片克隆
+  const resultName = baseName;
   const file = await item.handle.getFile();
   log('processingStarted', { name: resultName });
   if (isStopRequested()) return;
@@ -3631,14 +3699,20 @@ async function processItem(item, config, combineMode, progressSet, singleExistin
     thumbUrl = '';
   }
   if (isStopRequested()) return;
-  const entry = addResultEntry(resultName, finalCaption, thumbUrl);
+  const entry = addResultEntry(resultName, finalCaption, thumbUrl, { combineMode });
+  if (entry && !state.directoryHandle) {
+    entry.cacheRelPath = resultName;
+  }
+  // 同一张图的多次提示词统一写入同一个 txt（entry.caption 为按行拼接的全部提示词）
+  const targetDir = await writeResultToCacheFolder(item, file, entry ? entry.caption : finalCaption, resultName);
   if (entry && !state.directoryHandle) {
     // 记录这张导入单图对应的结果名，供红叉移除时一并清理缓存副本与结果
     if (!item._resultNames) item._resultNames = new Set();
     if (item._entry) item._resultNames.add(item._entry.cacheRelPath || item._entry.name);
     item._resultNames.add(resultName);
+    // 首次生成后再挂载 _entry：否则写缓存时会误判为缓存源图而跳过首次图片写入
+    if (!item._entry) item._entry = entry;
   }
-  const targetDir = await writeResultToCacheFolder(item, file, finalCaption, resultName);
   // 新生成的缩略图随结果一起落盘，刷新后从缓存文件夹直接读取，无需重新解码
   if (entry && targetDir) {
     const base = String(resultName).split('/').pop().replace(/\.[^.]+$/, '');
@@ -3946,12 +4020,12 @@ async function copyTextToClipboard(text) {
 async function copyCurrentCaption() {
   const selected = state.results.find((entry) => entry.id === state.selectedResultId);
   if (selected) {
-    if (await copyTextToClipboard(selected.caption)) {
+    if (await copyTextToClipboard(getEntryCaptions(selected).join('\n'))) {
       log('resultCopied');
     }
     return;
   }
-  const text = state.results.map((entry) => entry.caption).join('\n');
+  const text = state.results.map((entry) => getEntryCaptions(entry).join('\n')).join('\n');
   if (!text.trim()) {
     log('noResultToCopy');
     return;
